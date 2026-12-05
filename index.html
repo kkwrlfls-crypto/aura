@@ -2779,6 +2779,15 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
         const fitM = i === 'cellos' ? m - 12 : i === 'glock' ? m + 12 : (i === 'flute' && m < 70 ? m + 12 : m);
         this.note(this.g, i, fitM, this.ctx.currentTime + 0.01, i === 'piano' || i === 'harp' || i === 'glock' ? 1.6 : 0.7, 0.38 + 0.4 * clamp(speed, 0, 1), clamp(x, 0, 1) * 1.6 - 0.8);
       }
+      previewNote(inst, worldKey) { // 색(악기)을 고를 때: 반주 없이 그 악기 소리 한 음만
+        if (!this.ensure()) return;
+        if (!this.live && !this.playing) { const t = this.ctx.currentTime; this.g.out.gain.cancelScheduledValues(t); this.g.out.gain.setValueAtTime(0.9, t); }
+        const W = MUSIC_WORLDS[worldKey] || MUSIC_WORLDS.calm;
+        const ch = this.live && this.live.chord ? this.live.chord : chordTones(W, 0, W.keys[0] - 12);
+        const set = tonesInRange(ch.tones, 60, 79), m = set[Math.floor(set.length / 2)], i = inst || 'piano';
+        const fitM = i === 'cellos' ? m - 12 : i === 'glock' ? m + 12 : (i === 'flute' && m < 70 ? m + 12 : m);
+        this.note(this.g, i, fitM, this.ctx.currentTime + 0.01, i === 'piano' || i === 'harp' || i === 'glock' ? 1.6 : 0.8, 0.6, 0);
+      }
       chime(wordIdx) { // 단어를 고를 때: 그 단어 세계의 반짝이는 소리
         if (!this.ensure()) return;
         const meta = WORD_META[WORDS[wordIdx] && WORDS[wordIdx][0]], W = MUSIC_WORLDS[meta ? meta[0] : 'calm'];
@@ -3292,16 +3301,16 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
     paletteEl.addEventListener('click', (e) => {
       const b = e.target.closest('[data-pen]'); if (!b) return;
       penIdx = Number(b.getAttribute('data-pen')); renderPalette(); updateDrawStatus(true);
-      audioEngine.unlock(); startDrawMusic();
-      music.liveNote(0.5, 0.4, 0.45, PENS[penIdx].play); // 고른 악기 미리 듣기
+      audioEngine.unlock();
+      music.previewNote(PENS[penIdx].play, worldOfWords(auraWords())); // 고른 악기 소리만 미리 듣기 (반주는 첫 획부터)
     });
     paletteEl.addEventListener('input', (e) => { // 색 직접 고르기
       if (e.target.id !== 'customColor') return;
       PENS[BASE_PENS] = penFromHex(e.target.value);
       penIdx = BASE_PENS;
       renderPalette(); updateDrawStatus(true);
-      audioEngine.unlock(); startDrawMusic();
-      music.liveNote(0.5, 0.4, 0.45, PENS[penIdx].play);
+      audioEngine.unlock();
+      music.previewNote(PENS[penIdx].play, worldOfWords(auraWords()));
     });
     sizePicker.addEventListener('click', (e) => {
       const b = e.target.closest('[data-size]'); if (!b) return;
@@ -3371,7 +3380,7 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
       const r = drawCanvas.getBoundingClientRect();
       return { x: clamp((e.clientX - r.left) / r.width, 0, 1), y: clamp((e.clientY - r.top) / r.height, 0, 1) };
     }
-    function startDrawMusic() { // 그리기 화면: 첫 획(또는 색 미리 듣기)부터 고른 단어의 세계로 반주
+    function startDrawMusic() { // 그리기 화면: 첫 획을 긋는 순간부터 고른 단어의 세계로 반주
       if (!music.live) music.liveStart({ world: worldOfWords(auraWords()), level: 0.42, strings: 0.45, fadeIn: 0.25 });
     }
     function playGesture(p, sp) {
