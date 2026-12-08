@@ -3354,14 +3354,31 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
       }
       ctx.strokeStyle = color; ctx.lineWidth = strokeWidth(s, W, H);
       ctx.beginPath(); ctx.moveTo(p[0].x * W, p[0].y * H);
-      for (let i = 1; i < p.length; i++) ctx.lineTo(p[i].x * W, p[i].y * H);
+      // 점과 점 사이를 중간점 2차 곡선으로 이어 각지지 않게
+      for (let i = 1; i < p.length - 1; i++) ctx.quadraticCurveTo(p[i].x * W, p[i].y * H, (p[i].x + p[i + 1].x) / 2 * W, (p[i].y + p[i + 1].y) / 2 * H);
+      ctx.lineTo(p[p.length - 1].x * W, p[p.length - 1].y * H);
+      ctx.stroke();
+    }
+    function paintCurveTail(ctx, W, H, s, color, final) { // 그리는 중: 새 점이 올 때마다 마지막 구간만 곡선으로 이어 그림
+      const p = s.points, n = p.length;
+      if (n < 2) return;
+      ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.strokeStyle = color; ctx.lineWidth = strokeWidth(s, W, H);
+      const mid = (a, b) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
+      ctx.beginPath();
+      if (final) { const a = n > 2 ? mid(p[n - 3], p[n - 2]) : p[0]; ctx.moveTo(a.x * W, a.y * H); ctx.quadraticCurveTo(p[n - 2].x * W, p[n - 2].y * H, p[n - 1].x * W, p[n - 1].y * H); }
+      else if (n === 2) { const b = mid(p[0], p[1]); ctx.moveTo(p[0].x * W, p[0].y * H); ctx.lineTo(b.x * W, b.y * H); }
+      else { const a = mid(p[n - 3], p[n - 2]), b = mid(p[n - 2], p[n - 1]); ctx.moveTo(a.x * W, a.y * H); ctx.quadraticCurveTo(p[n - 2].x * W, p[n - 2].y * H, b.x * W, b.y * H); }
       ctx.stroke();
     }
     function paintSeg(ctx, W, H, s, a, b, color) {
       ctx.lineCap = 'round'; ctx.strokeStyle = color; ctx.lineWidth = strokeWidth(s, W, H);
       ctx.beginPath(); ctx.moveTo(a.x * W, a.y * H); ctx.lineTo(b.x * W, b.y * H); ctx.stroke();
     }
-    function displayCtx() { const c = drawCanvas.getContext('2d'); c.setTransform(drawDpr, 0, 0, drawDpr, 0, 0); return c; }
+    let drawCtx2d = null;
+    function displayCtx() { // desynchronized: 화면 갱신을 기다리지 않고 바로 그려 펜 끝을 더 바짝 따라옴 (지원하는 브라우저만)
+      if (!drawCtx2d) { try { drawCtx2d = drawCanvas.getContext('2d', { desynchronized: true }); } catch (err) {} if (!drawCtx2d) drawCtx2d = drawCanvas.getContext('2d'); }
+      drawCtx2d.setTransform(drawDpr, 0, 0, drawDpr, 0, 0); return drawCtx2d;
+    }
 
     function redrawAll() {
       if (!drawAnaCtx) return;
@@ -3390,8 +3407,9 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
         : '그리는 순간 소리가 납니다';
     }
 
+    let drawRect = null, activePointer = null, lastPenAt = -1e9, predicted = [];
     function ptOf(e) {
-      const r = drawCanvas.getBoundingClientRect();
+      const r = drawRect || drawCanvas.getBoundingClientRect();
       return { x: clamp((e.clientX - r.left) / r.width, 0, 1), y: clamp((e.clientY - r.top) / r.height, 0, 1) };
     }
     function playGesture(p, sp) { // 그리는 동안엔 반주 없이 그 색의 악기 소리만 (반주는 그림을 완성한 뒤 결과 화면에서)
@@ -3404,10 +3422,19 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
 
     drawCanvas.addEventListener('pointerdown', (e) => {
       e.preventDefault();
+      if (e.pointerType === 'pen') { // 펜(애플 펜슬·S펜)을 쓰는 동안(+2초)엔 손바닥·손가락 터치는 무시
+        lastPenAt = performance.now();
+        if (curStroke && activePointer !== e.pointerId && curStroke.byTouch) { // 손바닥이 먼저 닿아 생긴 획은 지움
+          strokes.pop(); curStroke = null; activePointer = null; redrawAll();
+        }
+      } else if (e.pointerType === 'touch' && performance.now() - lastPenAt < 2000) return;
+      if (curStroke && activePointer !== e.pointerId) return; // 두 번째 손가락은 무시 (선이 튀지 않게)
+      activePointer = e.pointerId;
+      drawRect = drawCanvas.getBoundingClientRect();
       audioEngine.unlock();
       try { drawCanvas.setPointerCapture(e.pointerId); } catch (err) {}
       const p = ptOf(e);
-      curStroke = { pen: penIdx, show: PENS[penIdx].show, ink: PENS[penIdx].ink, size: PEN_SIZES[sizeIdx], points: [p] };
+      curStroke = { pen: penIdx, show: PENS[penIdx].show, ink: PENS[penIdx].ink, size: PEN_SIZES[sizeIdx], points: [p], byTouch: e.pointerType === 'touch' };
       strokes.push(curStroke);
       paintStroke(displayCtx(), drawW, drawH, curStroke, PENS[penIdx].show);
       paintStroke(drawAnaCtx, drawAna.width, drawAna.height, curStroke, PENS[penIdx].ink);
@@ -3418,17 +3445,19 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
     });
 
     drawCanvas.addEventListener('pointermove', (e) => {
-      if (!curStroke) return;
+      if (e.pointerType === 'pen') lastPenAt = performance.now();
+      if (!curStroke || e.pointerId !== activePointer) return;
       e.preventDefault();
       const c = displayCtx(), pen = curStroke;
-      const evs = (e.getCoalescedEvents && e.getCoalescedEvents().length) ? e.getCoalescedEvents() : [e];
+      const evs = (e.getCoalescedEvents && e.getCoalescedEvents().length) ? e.getCoalescedEvents() : [e]; // 120~240Hz 펜 입력을 빠짐없이
       for (const ev of evs) {
         const p = ptOf(ev), last = curStroke.points[curStroke.points.length - 1];
         if (Math.hypot((p.x - last.x) * drawW, (p.y - last.y) * drawH) < 1.5) continue;
         curStroke.points.push(p);
-        paintSeg(c, drawW, drawH, curStroke, last, p, pen.show);
+        paintCurveTail(c, drawW, drawH, curStroke, pen.show, false);
         paintSeg(drawAnaCtx, drawAna.width, drawAna.height, curStroke, last, p, pen.ink);
       }
+      predicted = (e.getPredictedEvents ? e.getPredictedEvents() : []).slice(0, 3).map(ptOf); // 펜 끝 바로 앞을 미리 그려 지연감 줄이기
       const now = performance.now(), p = curStroke.points[curStroke.points.length - 1];
       const dt = Math.max(1, now - lastMove.t);
       const v = Math.hypot((p.x - lastMove.x) * drawW, (p.y - lastMove.y) * drawH) / dt; // px/ms
@@ -3440,9 +3469,11 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
       drawDirty = true;
     });
 
-    function endStroke() {
-      if (!curStroke) return;
-      curStroke = null;
+    function endStroke(e) {
+      if (e && e.pointerType === 'pen') lastPenAt = performance.now();
+      if (!curStroke || (e && e.pointerId !== activePointer)) return;
+      if (curStroke.points.length > 2) paintCurveTail(displayCtx(), drawW, drawH, curStroke, curStroke.show, true); // 마지막 구간을 끝점까지
+      curStroke = null; activePointer = null; predicted = []; drawRect = null;
       audioEngine.brush(false);
       drawDirty = true;
     }
@@ -3461,6 +3492,12 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
       fx.setTransform(1, 0, 0, 1, 0, 0); fx.clearRect(0, 0, drawFx.width, drawFx.height);
       fx.setTransform(drawDpr, 0, 0, drawDpr, 0, 0);
       if (drawF && drawF.coverage > 0.004) drawScore(fx, 0, 0, drawW, drawH, drawF, 0.5);
+      if (curStroke && curStroke.points.length > 1) { // 마지막 중간점 → 펜 끝(+예측 점)까지
+        const pts = curStroke.points, a = pts.length > 1 ? { x: (pts[pts.length - 2].x + pts[pts.length - 1].x) / 2, y: (pts[pts.length - 2].y + pts[pts.length - 1].y) / 2 } : pts[0];
+        fx.lineCap = 'round'; fx.lineJoin = 'round'; fx.strokeStyle = curStroke.show; fx.lineWidth = strokeWidth(curStroke, drawW, drawH);
+        fx.beginPath(); fx.moveTo(a.x * drawW, a.y * drawH); fx.lineTo(pts[pts.length - 1].x * drawW, pts[pts.length - 1].y * drawH);
+        predicted.forEach((q) => fx.lineTo(q.x * drawW, q.y * drawH)); fx.stroke();
+      }
       const now = performance.now();
       ripples = ripples.filter((r) => now - r.t < 900);
       ripples.forEach((r) => {
