@@ -2793,6 +2793,25 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
         };
         return pb;
       }
+      playRealtime(plan, opts) { // 예비: 미리 렌더링이 안 되는 브라우저에서만 (예전 방식)
+        this.plan = plan; this.idx = 0; this.flashes = []; this.playing = true;
+        this.g.out.gain.cancelScheduledValues(this.ctx.currentTime);
+        this.g.out.gain.setValueAtTime(0.9, this.ctx.currentTime);
+        this.planT0 = this.ctx.currentTime + 0.12;
+        this.perf0 = performance.now() + 120;
+        if (opts && opts.onStart) opts.onStart(0.12);
+        const tick = () => {
+          if (!this.playing) return;
+          const now = this.ctx.currentTime, ev = this.plan.events;
+          while (this.idx < ev.length && this.planT0 + ev[this.idx].t < now + 0.6) {
+            const e = ev[this.idx++];
+            this.note(this.g, e.inst, e.midi, this.planT0 + e.t, e.dur, e.vel, e.pan);
+            if (e.melody && e.col != null) this.flashes.push({ col: e.col, row: e.row, time: this.perf0 + e.t * 1000, hue: 0, chroma: 0 });
+          }
+          if (this.flashes.length > 80) this.flashes.splice(0, this.flashes.length - 80);
+        };
+        tick(); this.timer = setInterval(tick, 60);
+      }
       async playPlan(plan, opts) {
         if (!this.ensure()) return;
         this.stopPlan(0.2); this.liveStop(0.4);
@@ -2803,7 +2822,8 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
         const cuts = [0, 3]; for (let t = 7; t < plan.duration; t += 5) cuts.push(t); cuts.push(plan.duration + 0.01);
         const pieces = [];
         const t0r = performance.now();
-        pieces.push(await this.renderPiece(plan, cuts[0], cuts[1], sr));
+        try { pieces.push(await this.renderPiece(plan, cuts[0], cuts[1], sr)); }
+        catch (err) { console.warn('미리 렌더링을 못 해 실시간 연주로 재생', err); if (token === this.playToken) this.playRealtime(plan, opts); return; }
         if (token !== this.playToken) return;
         // 이 기기의 렌더링 속도를 보고, 재생 도중 끊기지 않을 만큼만 미리 만들어 둔 뒤 시작
         const ratio = (performance.now() - t0r) / 1000 / Math.max(0.5, cuts[1] - cuts[0]);
@@ -2816,6 +2836,7 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
         this.planT0 = ctx.currentTime + 0.12;
         this.perf0 = performance.now() + 120;
         pieces.forEach((pc) => this.pb.play(pc, this.planT0 + pc.t0));
+        if (opts && opts.onStart) opts.onStart(Math.max(0, this.planT0 - ctx.currentTime)); // 화면(단어 불빛·시간)을 실제 소리 시작에 맞춤
         const ev = plan.events;
         const tick = () => { // 화면의 불빛: 음이 울리는 순간 그 칸에서
           if (!this.playing || token !== this.playToken) return;
@@ -4021,23 +4042,26 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
         SampleBank.load().then(() => { if (resultState === st) { saveStatus.textContent = ''; playAura(); } });
         return;
       }
-      music.playPlan(st.plan);
       resultPlaying = true; resultElapsed = 0; updateResultTime();
       resultPlayBtn.textContent = '■';
       const token = ++playToken;
-      st.plan.chimes.forEach(({ k, t }) => setTimeout(() => { // 담은 단어가 곡 첫머리에 하나씩 울림
+      music.playPlan(st.plan, { onStart: (delay) => { // 소리가 실제로 시작되는 순간에 맞춰
         if (token !== playToken || !resultPlaying) return;
-        const chip = $('resultWords').querySelector(`[data-k="${k}"]`);
-        if (chip) {
-          chip.classList.remove('text-white/85'); chip.classList.add('bg-white', 'text-[#09090b]');
-          setTimeout(() => { chip.classList.remove('bg-white', 'text-[#09090b]'); chip.classList.add('text-white/85'); }, 900);
-        }
-      }, 120 + t * 1000));
+        st.plan.chimes.forEach(({ k, t }) => setTimeout(() => { // 담은 단어가 곡 첫머리에 하나씩 울림
+          if (token !== playToken || !resultPlaying) return;
+          const chip = $('resultWords').querySelector(`[data-k="${k}"]`);
+          if (chip) {
+            chip.classList.remove('text-white/85'); chip.classList.add('bg-white', 'text-[#09090b]');
+            setTimeout(() => { chip.classList.remove('bg-white', 'text-[#09090b]'); chip.classList.add('text-white/85'); }, 900);
+          }
+        }, delay * 1000 + t * 1000));
+      } });
       acquireWakeLock();
-      resultTimer = setInterval(() => {
-        resultElapsed += 1; updateResultTime();
-        if (resultElapsed >= resultDur) stopAura(0.6);
-      }, 1000);
+      resultTimer = setInterval(() => { // 남은 시간·끝: 실제 재생 위치를 따라감 (곡을 미리 만드는 동안은 0초에 머묾)
+        const el = music.elapsed();
+        if (Math.floor(el) !== resultElapsed) { resultElapsed = Math.floor(el); updateResultTime(); }
+        if (el >= resultDur) stopAura(0.6);
+      }, 250);
     }
     function stopAura(fade, silent) {
       if (resultTimer) { clearInterval(resultTimer); resultTimer = null; }
@@ -4117,10 +4141,11 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
         const t0 = Date.now();
         const tick = setInterval(() => {
           if (!recording) { clearInterval(tick); return; }
-          const left = Math.max(0, resultDur - Math.floor((Date.now() - t0) / 1000));
+          if (!resultPlaying) { try { if (rec.state !== 'inactive') rec.stop(); } catch (e) {} clearInterval(tick); return; } // 곡이 끝나면 저장 마무리
+          const left = Math.max(0, resultDur - Math.floor(music.elapsed()));
           saveStatus.textContent = `음원을 만드는 중이에요… ${left}초 남음 (화면을 켜 두세요)`;
         }, 500);
-        setTimeout(() => { try { if (rec.state !== 'inactive') rec.stop(); } catch (e) {} }, (resultDur + 0.5) * 1000);
+        setTimeout(() => { try { if (rec.state !== 'inactive') rec.stop(); } catch (e) {} }, (resultDur + 15) * 1000); // 만약을 위한 안전장치
       } catch (err) {
         console.warn(err); recording = false; saveAudioBtn.disabled = false;
         saveStatus.textContent = '이 브라우저에서는 음원 저장이 어려워요. 이 페이지에서 바로 들어 주세요.';
