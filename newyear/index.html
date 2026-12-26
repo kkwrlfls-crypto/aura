@@ -4188,16 +4188,19 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
 
     /* ---------- 노래: ① 내 마음 천국되어 ② 새 힘으로 (전곡) ③ 내 그림의 노래 ---------- */
     const SONGS = {
-      1: { title: '내 마음 천국되어', file: 'songs/heaven.mp3', dur: 244, line: '내 마음이 천국 되는 한 해, 나의 다짐이 노래가 되어 함께 걸어갑니다.' },
-      2: { title: '새 힘으로', file: 'songs/newstrength.mp3', dur: 187, line: '새 힘을 얻어 날아오르는 한 해, 나의 다짐이 독수리 날개처럼 솟아오릅니다.' }
+      1: { title: '내 마음 천국되어', file: 'songs/heaven.wav', dur: 244, line: '내 마음이 천국 되는 한 해, 나의 다짐이 노래가 되어 함께 걸어갑니다.' },
+      2: { title: '새 힘으로', file: 'songs/newstrength.wav', dur: 187, line: '새 힘을 얻어 날아오르는 한 해, 나의 다짐이 독수리 날개처럼 솟아오릅니다.' }
     };
-    const SONG_TRIM = 0.63; // 완성된 곡(약 -11.5 LUFS)을 그림 곡(약 -16 LUFS)과 비슷한 크기로
+    const SONG_TRIM = 1; // 완성된 곡은 원본 크기 그대로
     const songPlayer = {
       el: null, src: null, gain: null, an: null, data: null, urls: {}, token: 0,
-      prefetch() { // 행사장 와이파이가 느려도 바로 나오도록 미리 받아 둠
-        Object.keys(SONGS).forEach((id) => {
-          fetch(SONGS[id].file).then((r) => (r.ok ? r.blob() : null)).then((b) => { if (b && b.size > 100000) this.urls[id] = URL.createObjectURL(b); }).catch(() => {});
-        });
+      prefetch() { // 행사장 와이파이가 느려도 바로 나오도록 미리 받아 둠 (원본 wav라 한 곡씩 차례로)
+        const ids = Object.keys(SONGS);
+        const next = () => {
+          const id = ids.shift(); if (!id) return;
+          fetch(SONGS[id].file).then((r) => (r.ok ? r.blob() : null)).then((b) => { if (b && b.size > 100000) this.urls[id] = URL.createObjectURL(b); }).catch(() => {}).then(next);
+        };
+        next();
       },
       ensure() {
         if (!this.el) {
@@ -4439,7 +4442,7 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
       const S = SONGS[resultState.song];
       if (S) { // 완성된 곡은 파일을 그대로 내려받기
         const a = document.createElement('a');
-        a.href = S.file; a.download = S.title + '.mp3';
+        a.href = S.file; a.download = S.title + '.wav';
         document.body.appendChild(a); a.click(); setTimeout(() => a.remove(), 3000);
         saveStatus.textContent = '내려받기를 시작했어요. 다운로드 폴더(아이폰은 파일 앱)를 확인해 주세요.';
         return;
